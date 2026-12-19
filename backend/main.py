@@ -21,7 +21,8 @@ app = FastAPI(title="EventHub")
 
 origins = [
     "http://localhost:5173",
-    "http://127.0.0.1:5173"
+    "http://127.0.0.1:5173",
+    "https://frontend-lake-psi-19.vercel.app"
 ]
 
 frontend_url = os.getenv("FRONTEND_URL")
@@ -36,7 +37,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"]
 )
-
 
 # =========================
 # PYDANTIC MODELS
