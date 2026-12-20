@@ -26,9 +26,20 @@ const eventImages = {
 };
 
 
-function EventCard({ event, onBook }) {
+function EventCard({ event }) {
 
     const { user } = useAuth();
+
+
+    // TICKET PRICE
+
+    const ticketPrice = Number(event.ticket_price ?? 0);
+
+    const isFree = ticketPrice === 0;
+
+    const isSoldOut = Number(event.available_seats) <= 0;
+
+    const isCancelled = event.status === "CANCELLED";
 
 
     // DEFAULT IMAGE BASED ON CATEGORY
@@ -76,11 +87,25 @@ function EventCard({ event, onBook }) {
 
             <div className="event-card-body">
 
-                {/* EVENT CATEGORY */}
+                {/* EVENT CATEGORY AND TICKET TYPE */}
 
-                <span className="category-badge">
-                    {event.category}
-                </span>
+                <div className="d-flex justify-content-between align-items-center mb-3">
+
+                    <span className="category-badge">
+                        {event.category}
+                    </span>
+
+                    <span
+                        className={`badge ${
+                            isFree
+                                ? "bg-success"
+                                : "bg-primary"
+                        }`}
+                    >
+                        {isFree ? "FREE" : "PAID DEMO"}
+                    </span>
+
+                </div>
 
 
                 {/* EVENT TITLE */}
@@ -124,9 +149,56 @@ function EventCard({ event, onBook }) {
 
                 {/* EVENT PRICE */}
 
-                <h5 className="text-success">
-                    Free Event
-                </h5>
+                <div className="mb-3">
+
+                    {isFree ? (
+
+                        <h5 className="text-success">
+                            Free Event
+                        </h5>
+
+                    ) : (
+
+                        <h5 style={{ color: "#7c3aed" }}>
+
+                            ₹{ticketPrice.toFixed(2)}
+
+                            <small className="text-muted">
+                                {" "}/ ticket
+                            </small>
+
+                        </h5>
+
+                    )}
+
+                    <small className="text-muted">
+
+                        {isFree
+                            ? "No payment required."
+                            : "Demo booking — No real payment required."}
+
+                    </small>
+
+                </div>
+
+
+                {/* EVENT STATUS */}
+
+                {isCancelled && (
+
+                    <div className="alert alert-danger py-2">
+                        Event Cancelled
+                    </div>
+
+                )}
+
+                {!isCancelled && isSoldOut && (
+
+                    <div className="alert alert-warning py-2">
+                        All tickets are sold out.
+                    </div>
+
+                )}
 
 
                 {/* ACTION BUTTONS */}
@@ -145,25 +217,46 @@ function EventCard({ event, onBook }) {
 
                     {/* BOOKING BUTTON */}
 
-                    {user?.role === "participant" && onBook && (
+                    {user?.role === "participant" && (
 
-                        <button
-                            type="button"
+                        isCancelled || isSoldOut ? (
+
+                            <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled
+                            >
+
+                                {isCancelled
+                                    ? "Cancelled"
+                                    : "Sold Out"}
+
+                            </button>
+
+                        ) : (
+
+                            <Link
+                                to={`/events/${event.id}`}
+                                className="btn btn-purple"
+                            >
+                                🎟️ Book Tickets
+                            </Link>
+
+                        )
+
+                    )}
+
+
+                    {/* GUEST BOOKING BUTTON */}
+
+                    {!user && !isCancelled && !isSoldOut && (
+
+                        <Link
+                            to="/login"
                             className="btn btn-purple"
-                            disabled={
-                                event.available_seats <= 0 ||
-                                event.status === "CANCELLED"
-                            }
-                            onClick={() => onBook(event.id)}
                         >
-
-                            {event.status === "CANCELLED"
-                                ? "Cancelled"
-                                : event.available_seats <= 0
-                                ? "Sold Out"
-                                : "Book Now"}
-
-                        </button>
+                            Login to Book
+                        </Link>
 
                     )}
 

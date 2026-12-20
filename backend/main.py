@@ -1,4 +1,3 @@
-
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -9,7 +8,10 @@ from database import database
 from security import *
 from chatbot import chat_with_ai
 import os
+from decimal import Decimal
+from uuid import uuid4
 from dotenv import load_dotenv
+
 
 # =========================
 # FASTAPI APPLICATION
@@ -38,6 +40,7 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
+
 # =========================
 # PYDANTIC MODELS
 # =========================
@@ -56,7 +59,7 @@ class User(Login):
     def valid(cls, v):
         if len(v) < 6 or len(v.encode()) > 72:
             raise ValueError(
-                "Password must be 6 characters or more "
+                "Password must be at least 6 characters "
                 "and at most 72 bytes"
             )
         return v
@@ -70,11 +73,21 @@ class Event(BaseModel):
     event_time: time
     location: str = Field(max_length=255)
     total_seats: int = Field(gt=0)
-    image_url: str = Field(default="", max_length=1000)
+    image_url: str | None = Field(
+        default="",
+        max_length=1000
+    )
+    ticket_price: Decimal = Field(
+        default=Decimal("0.00"),
+        ge=0,
+        max_digits=10,
+        decimal_places=2
+    )
 
 
 class Booking(BaseModel):
-    event_id: int
+    event_id: int = Field(gt=0)
+    quantity: int = Field(default=1, gt=0, le=100)
 
 
 class Profile(BaseModel):
@@ -94,7 +107,7 @@ SELECT
     e.*,
     u.name AS organizer_name,
     e.total_seats - (
-        SELECT COUNT(*)
+        SELECT COALESCE(SUM(b.quantity), 0)
         FROM bookings b
         WHERE b.event_id = e.id
         AND b.status = 'CONFIRMED'
@@ -119,6 +132,7 @@ def rows(c):
 
 
 def lock(c, id, owner=None):
+
     c.execute(
         "SELECT * FROM events WHERE id=%s FOR UPDATE",
         (id,)
@@ -135,6 +149,7 @@ def lock(c, id, owner=None):
 
 
 def future(c, d, t):
+
     c.execute(
         "SELECT TIMESTAMP(%s,%s)>NOW() AS valid",
         (d, str(t))
@@ -148,8 +163,9 @@ def future(c, d, t):
 
 
 def count(c, id):
+
     c.execute("""
-        SELECT COUNT(*) AS n
+        SELECT COALESCE(SUM(quantity), 0) AS n
         FROM bookings
         WHERE event_id=%s
         AND status='CONFIRMED'
@@ -159,6 +175,7 @@ def count(c, id):
 
 
 def values(e):
+
     return (
         e.title,
         e.description,
@@ -167,7 +184,8 @@ def values(e):
         str(e.event_time),
         e.location,
         e.total_seats,
-        e.image_url
+        e.image_url,
+        e.ticket_price
     )
 
 
@@ -177,6 +195,7 @@ def values(e):
 
 @app.get("/")
 def home():
+
     return {
         "message": "Welcome to EventHub"
     }
@@ -190,7 +209,9 @@ def home():
 def register(u: User):
 
     try:
+
         with database() as c:
+
             c.execute("""
                 INSERT INTO users
                 (name, email, hashed_password, role)
@@ -203,6 +224,7 @@ def register(u: User):
             ))
 
     except IntegrityError:
+
         raise HTTPException(
             409,
             "Email already registered"
@@ -221,6 +243,7 @@ def register(u: User):
 def login(u: Login):
 
     with database() as c:
+
         c.execute("""
             SELECT * FROM users
             WHERE email=%s
@@ -253,6 +276,7 @@ def login(u: Login):
 def events():
 
     with database() as c:
+
         c.execute(
             Q + """
             WHERE e.status='ACTIVE'
@@ -272,6 +296,7 @@ def events():
 def details(id: int):
 
     with database() as c:
+
         c.execute(
             Q + " WHERE e.id=%s",
             (id,)
@@ -280,6 +305,7 @@ def details(id: int):
         r = rows(c)
 
         if not r:
+
             raise HTTPException(
                 404,
                 "Event not found"
@@ -296,6 +322,7 @@ def details(id: int):
 def mine(u=Depends(require_role("organizer"))):
 
     with database() as c:
+
         c.execute(
             Q + " WHERE e.organizer_id=%s",
             (u["id"],)
@@ -329,9 +356,10 @@ def create(
                 event_time,
                 location,
                 total_seats,
-                image_url
+                image_url,
+                ticket_price
             )
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
+            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """, (u["id"], *values(e)))
 
     return {
@@ -354,12 +382,16 @@ def update(
 
         old = lock(c, id, u["id"])
 
+        if "ticket_price" not in e.model_fields_set:
+            e.ticket_price = old["ticket_price"]
+
         future(c, e.event_date, e.event_time)
 
         if (
             old["status"] != "ACTIVE"
             or e.total_seats < count(c, id)
         ):
+
             raise HTTPException(
                 400,
                 "Cancelled event or insufficient capacity"
@@ -374,7 +406,8 @@ def update(
                 event_time=%s,
                 location=%s,
                 total_seats=%s,
-                image_url=%s
+                image_url=%s,
+                ticket_price=%s
             WHERE id=%s
         """, (*values(e), id))
 
@@ -415,7 +448,8 @@ def cancel(
 
 
 # =========================
-# BOOK EVENT
+# BOOK EVENT TICKETS
+# FREE AND PAID DEMO
 # =========================
 
 @app.post("/bookings")
@@ -426,7 +460,11 @@ def book(
 
     with database() as c:
 
+        # Lock event to prevent overbooking
+
         e = lock(c, b.event_id)
+
+        # Check event date and time
 
         future(
             c,
@@ -434,11 +472,16 @@ def book(
             e["event_time"]
         )
 
+        # Check event status
+
         if e["status"] != "ACTIVE":
+
             raise HTTPException(
                 400,
                 "Event cancelled"
             )
+
+        # Check duplicate booking
 
         c.execute("""
             SELECT * FROM bookings
@@ -449,28 +492,86 @@ def book(
         old = c.fetchone()
 
         if old and old["status"] == "CONFIRMED":
+
             raise HTTPException(
                 409,
                 "Already booked"
             )
 
-        if count(c, b.event_id) >= e["total_seats"]:
+        # Check available seats
+
+        booked_seats = count(c, b.event_id)
+
+        available_seats = (
+            e["total_seats"] - booked_seats
+        )
+
+        if b.quantity > available_seats:
+
             raise HTTPException(
                 400,
-                "No seats available"
+                "Not enough seats available"
             )
+
+        # Calculate total ticket amount
+
+        total_amount = (
+            e["ticket_price"] * b.quantity
+        )
+
+        # Demo booking - no real payment
+
+        if total_amount > 0:
+            payment_status = "DEMO"
+        else:
+            payment_status = "NOT_REQUIRED"
+
+        # Generate unique ticket code
+
+        ticket_code = "EH-" + uuid4().hex.upper()
+
+        # Save booking details
 
         c.execute("""
             INSERT INTO bookings
-            (user_id, event_id)
-            VALUES (%s,%s)
+            (
+                user_id,
+                event_id,
+                quantity,
+                total_amount,
+                payment_status,
+                ticket_code,
+                status
+            )
+            VALUES (%s,%s,%s,%s,%s,%s,'CONFIRMED')
+
             ON DUPLICATE KEY UPDATE
-            status='CONFIRMED',
-            booking_date=CURRENT_TIMESTAMP
-        """, (u["id"], b.event_id))
+                quantity=%s,
+                total_amount=%s,
+                payment_status=%s,
+                ticket_code=%s,
+                status='CONFIRMED',
+                booking_date=CURRENT_TIMESTAMP
+
+        """, (
+            u["id"],
+            b.event_id,
+            b.quantity,
+            total_amount,
+            payment_status,
+            ticket_code,
+            b.quantity,
+            total_amount,
+            payment_status,
+            ticket_code
+        ))
 
     return {
-        "message": "Booking confirmed"
+        "message": "Booking confirmed",
+        "quantity": b.quantity,
+        "total_amount": total_amount,
+        "payment_status": payment_status,
+        "ticket_code": ticket_code
     }
 
 
@@ -489,6 +590,10 @@ def bookings(
             SELECT
                 b.id AS booking_id,
                 b.status,
+                b.quantity,
+                b.total_amount,
+                b.payment_status,
+                b.ticket_code,
                 e.title,
                 e.event_date,
                 e.event_time,
@@ -523,6 +628,7 @@ def cancel_booking(
         b = c.fetchone()
 
         if not b:
+
             raise HTTPException(
                 404,
                 "Booking not found"
@@ -560,6 +666,10 @@ def participants(
                 u.name,
                 u.email,
                 b.booking_date,
+                b.quantity,
+                b.total_amount,
+                b.payment_status,
+                b.ticket_code,
                 b.status
             FROM bookings b
             JOIN users u ON u.id=b.user_id

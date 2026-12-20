@@ -14,7 +14,8 @@ function CreateEvent() {
         event_time: "",
         location: "",
         total_seats: "",
-        image_url: ""
+        image_url: "",
+        ticket_price: "0"
     });
 
     const [error, setError] = useState("");
@@ -49,6 +50,7 @@ function CreateEvent() {
             await api.post("/events", {
                 ...form,
                 total_seats: Number(form.total_seats),
+                ticket_price: Number(form.ticket_price),
                 image_url: form.image_url || null
             });
 
@@ -173,17 +175,72 @@ function CreateEvent() {
                         />
                     </div>
 
+                    <div className="row">
+
+                        <div className="col-md-6 mb-3">
+                            <label>Total Seats</label>
+                            <input
+                                type="number"
+                                name="total_seats"
+                                className="form-control"
+                                min="1"
+                                value={form.total_seats}
+                                onChange={handleChange}
+                                required
+                            />
+                        </div>
+
+                        {/* TICKET PRICE */}
+                        <div className="col-md-6 mb-3">
+                            <label>Ticket Price (₹)</label>
+
+                            <input
+                                type="number"
+                                name="ticket_price"
+                                className="form-control"
+                                min="0"
+                                max="99999999.99"
+                                step="0.01"
+                                value={form.ticket_price}
+                                onChange={handleChange}
+                                required
+                            />
+
+                            <small className="text-muted">
+                                Enter 0 for a free event.
+                            </small>
+                        </div>
+
+                    </div>
+
+                    {/* EVENT TYPE */}
                     <div className="mb-3">
-                        <label>Total Seats</label>
-                        <input
-                            type="number"
-                            name="total_seats"
-                            className="form-control"
-                            min="1"
-                            value={form.total_seats}
-                            onChange={handleChange}
-                            required
-                        />
+
+                        {Number(form.ticket_price) === 0 ? (
+
+                            <div className="alert alert-success">
+                                Free Event — No payment required.
+                            </div>
+
+                        ) : (
+
+                            <div className="alert alert-info">
+                                <strong>Paid Demo Event</strong>
+
+                                <p className="mb-1">
+                                    Ticket Price: ₹{Number(
+                                        form.ticket_price
+                                    ).toFixed(2)}
+                                </p>
+
+                                <small>
+                                    This is a demo project.
+                                    No real payment will be collected.
+                                </small>
+                            </div>
+
+                        )}
+
                     </div>
 
                     <div className="mb-3">
